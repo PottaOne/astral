@@ -1,0 +1,69 @@
+name: 🍎 构建 macOS 应用
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+      - macos-build
+
+jobs:
+  build-macos:
+    runs-on: macos-15-intel
+    env:
+      FLUTTER_VERSION: beta
+      RUST_VERSION: 1.89.0
+
+    steps:
+      - name: 🛠️ 检出代码仓库
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: 📌 读取应用版本号
+        run: |
+          VERSION=$(grep '^version:' pubspec.yaml | head -1 | awk '{print $2}' | tr -d '\r')
+          VERSION="${VERSION%%+*}"
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Resolved version: $VERSION"
+
+      - name: 🦀 安装 Rust ${{ env.RUST_VERSION }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: 🐦 安装 Flutter (beta)
+        run: |
+          chmod +x scripts/install_flutter.sh
+          scripts/install_flutter.sh
+
+      - name: 🎯 启用 macOS 桌面支持
+        run: |
+          flutter --version
+          flutter config --enable-macos-desktop
+          pod --version
+
+      - name: 📚 安装 Flutter 依赖
+        run: flutter pub get
+
+      - name: 🛠️ 构建 macOS 应用 (x86_64)
+        run: |
+          flutter build macos --release
+          ls -la build/macos/Build/Products/Release
+
+      - name: 📦 打包 zip / dmg
+        run: |
+          APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
+          echo "APP=$APP"
+          mkdir -p release
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "release/astral-macos-x64.zip"
+          hdiutil create -volname "Astral" -srcfolder "$APP" -ov -format UDZO "release/astral-macos-x64.dmg" || true
+          ls -lh release
+
+      - name: 📤 上传 macOS 构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: astral-macos-x64
+          path: release/*
+          retention-days: 7
